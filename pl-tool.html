@@ -91,6 +91,7 @@ label.f>span{display:flex;gap:6px;align-items:flex-end;flex:1}
 .stack{display:flex;flex-direction:column}
 .stack>.usali{margin-bottom:18px}
 .occwrap{overflow-x:auto;margin-bottom:14px}
+.idxt th{white-space:nowrap;line-height:1.2}.idxt td input{min-width:56px}
 .occsvg{width:100%;max-width:760px;min-width:520px;height:auto;display:block;touch-action:none;user-select:none}
 .occsvg .ocpt{cursor:ns-resize}
 table.mocc td{vertical-align:top}
@@ -427,7 +428,7 @@ function defaults(){
     p:{name:'Beispiel: Alpenresort 72 Keys',location:'Tirol',country:'AT',cls:'Upscale',type:'Resort',
        baseYear:2026,openYear:2028,stab:3,gfa:7000,spaArea:900,seasReg:'',seasGeo:null},
     vat:{rooms:10,food:10,bev:20,checked:false,checkedFor:null,checkedAt:null},
-    idx:{rev:2.5,cost:2.5,wage:0.5},
+    idx:{rev:2.5,cost:2.5,wage:0.5,revY:{}},
     cal:[['H',1,31],['H',1,28],['H',1,31],['M',1,30],['L',1,31],['M',1,30],['H',1,31],['H',1,31],['M',1,30],['L',1,31],['L',0,30],['H',1,31]]
         .map(([s,o,d])=>({season:s,open:!!o,days:d})),
     r:{types:[{name:'Doppelzimmer Classic',keys:40,size:28,prem:0},{name:'Doppelzimmer Superior',keys:20,size:34,prem:35},
@@ -523,11 +524,16 @@ function spaSlots(S){return Math.floor(S.s.hours*60/Math.max(1,(+S.s.dur + +S.s.
 
 const SCEN=['Base','High','Low'];
 function scenOf(S,sc){sc=sc||S.scen||'Base';return sc==='Base'?{occ:0,adr:0,ext:0,cost:0}:(S.sc&&S.sc[sc])||{occ:0,adr:0,ext:0,cost:0}}
+/* Preisindex Umsätze je Kalenderjahr (Veränderung ggü. Vorjahr), leer = Standardwert */
+function revRate(S,cal){const Y=S.idx&&S.idx.revY,v=Y?Y[cal]:null;return v==null||v===''||!isFinite(+v)?(+S.idx.rev||0):+v}
+function revFactor(S,cal){const b=+S.p.baseYear;let f=1;
+  if(cal>=b){for(let c=b+1;c<=cal;c++)f*=1+revRate(S,c)/100}else{for(let c=cal+1;c<=b;c++)f/=1+revRate(S,c)/100}return f}
+function revYears(S){const a=Math.min(+S.p.baseYear+1,+S.p.openYear),z=+S.p.openYear+9,o=[];for(let c=a;c<=z&&o.length<30;c++)o.push(c);return o}
 function computeYear(S,y,scen){
   const R={y}; const r0=S.proj.rows[y-1]||{occ:0,adr:0,ext:0,ffe:0}, SC=scenOf(S,scen);
   const ramp={occ:(+r0.occ||0)+(+SC.occ||0),adr:((1+(+r0.adr||0)/100)*(1+(+SC.adr||0)/100)-1)*100,ext:((1+(+r0.ext||0)/100)*(1+(+SC.ext||0)/100)-1)*100,ffe:r0.ffe};
   const cal=S.p.openYear+y-1, n=cal-S.p.baseYear, cf=1+(+SC.cost||0)/100;
-  const pi=Math.pow(1+S.idx.rev/100,n), ci=Math.pow(1+S.idx.cost/100,n)*cf, wi=Math.pow(1+(+S.idx.cost + +S.idx.wage)/100,n)*cf;
+  const pi=revFactor(S,cal), ci=Math.pow(1+S.idx.cost/100,n)*cf, wi=Math.pow(1+(+S.idx.cost + +S.idx.wage)/100,n)*cf;
   Object.assign(R,{cal,pi,ci,wi,scen:scen||S.scen||'Base'});
   const keys=keysOf(S), km=kidMult(S), extR=1+ramp.ext/100;
   const bfI=bfOutlet(S), diI=diOutlet(S);
@@ -739,6 +745,7 @@ function migrate(o){const vIn=o.v;const hadBev=!!(o.vat&&o.vat.bev!=null);const 
       else if(d==='OOD')p.dept='OTHER';
     });
   }
+  if(o.idx&&(!o.idx.revY||typeof o.idx.revY!=='object'))o.idx.revY={};
   if(o.alt&&typeof o.alt==='object'){try{const a=migrate(Object.assign({},JSON.parse(JSON.stringify(o.alt)),{v:vIn,alt:null,fin:o.fin,var:'neu'}));o.alt=pickOp(a)}catch(e){o.alt=null}}
   if(!o.alt||o.var!=='bestand')o.var='neu';
   if(!(vIn>=9)&&o.fin){const P=VATP[o.p.country]||VATP.XX;o.fin.tax.rate=P.cit;(o.fin.costs||[]).forEach(c=>{if(c.afa==null)c.afa=afaGuess(c.name)})}
@@ -911,9 +918,16 @@ projekt:()=>({t:'Projekt & Kalender',lead:'Grunddaten, Zeitachse und Betriebskal
    ${SEL('p.cls','Klassifizierung',['Economy','Midscale','Upper Midscale','Upscale','Upper Upscale','Luxury'].map(x=>[x,x]))}
    ${SEL('p.type','Betriebstyp',['Hotel','Resort','Boutique Hotel','Serviced Apartments','Hostel'].map(x=>[x,x]))}</div>`)
  +block('sec-time','Zeitachse & Indexierung','Die Projektion umfasst 10 Betriebsjahre. Das Stabilisierungsjahr ist das erste Jahr ohne Hochlauf-Abschläge und die Referenz für das Live-Ergebnis.',
-   `<div class="grid">${NUM('p.baseYear','Preisbasis (heutige Werte)','Jahr',{step:1})}${NUM('p.openYear','Eröffnungsjahr (J1)','Jahr',{step:1})}
+   `<div class="grid">${NUM('p.baseYear','Preisbasis (heutige Werte)','Jahr',{step:1,rr:1})}${NUM('p.openYear','Eröffnungsjahr (J1)','Jahr',{step:1,rr:1})}
    ${SEL('p.stab','Stabilisierungsjahr',[1,2,3,4,5].map(n=>[n,'J'+n]),{num:1})}
-   ${NUM('idx.rev','Preisindex Umsätze','% p.a.')}${NUM('idx.cost','Kostenindex','% p.a.')}${NUM('idx.wage','Reallohnzuwachs zusätzlich','% p.a.')}</div>`)
+   ${NUM('idx.rev','Preisindex Umsätze (Standard)','% p.a.',{rr:1,tip:'Gilt für jedes Jahr, in dem unten kein eigener Wert steht'})}${NUM('idx.cost','Kostenindex','% p.a.')}${NUM('idx.wage','Reallohnzuwachs zusätzlich','% p.a.')}</div>
+   <h3 class="fsub">Preisindex Umsätze je Jahr</h3>
+   <p class="hint" style="margin-top:0">Veränderung der Preise gegenüber dem Vorjahr. Leere Felder verwenden den Standardwert. Die Grafik zeigt das Preisniveau, Preisbasis ${S.p.baseYear} = 100.</p>
+   <div class="occwrap"><svg id="idxSvg" class="occsvg" viewBox="0 0 860 235" role="img" aria-label="Verlauf Preisindex Umsätze">${idxInner()}</svg></div>
+   <div class="tw"><table class="t idxt"><thead><tr><th>Jahr</th>${revYears(S).map(c=>`<th>${c}<br><small class="muted">${idxPh(c)}</small></th>`).join('')}</tr></thead><tbody>
+   <tr><td>% ggü. Vorjahr</td>${revYears(S).map(c=>`<td><input id="f-idx-revY-${c}" type="number" inputmode="decimal" step="any" data-p="idx.revY.${c}" data-t="n" data-null="1" placeholder="${NF1.format(+S.idx.rev||0)}" value="${S.idx.revY&&S.idx.revY[c]!=null?S.idx.revY[c]:''}" aria-label="Preisindex ${c} in Prozent"></td>`).join('')}</tr>
+   <tr><td>Index</td>${revYears(S).map(c=>`<td class="muted" data-idxv="${c}">${NF1.format(revFactor(S,c)*100)}</td>`).join('')}</tr></tbody></table></div>
+   <div style="margin-top:8px"><button class="btn" type="button" data-act="idxReset" style="padding:4px 10px">Alle Jahre auf Standardwert</button></div>`)
  +block('sec-vat','Umsatzsteuer · Prüfung','Die Sätze werden beim Landwechsel aus der hinterlegten Vorgabe übernommen. Jede Abweichung wird markiert; die Bestätigung gilt nur für das gewählte Land und wird bei jeder Änderung zurückgesetzt. Verwendet für den Brutto-Gegenwert der Zimmerpreise.',vatBlock())
  +block('sec-cal','Betriebskalender','Saison je Monat, geöffnet / geschlossen und Öffnungstage (für Teilmonate anpassen).',
    `<h3 class="fsub" style="margin-top:4px">Saisonalität der Region</h3><div id="seasBox">${seasBoxHtml()}</div>
@@ -1292,6 +1306,21 @@ function chartSvg(){
 
 /* ================= Belegungsgrafik (ziehbar) ================= */
 const OC={W:860,H:235,pl:44,pr:14,pt:26,pb:40};
+function idxPh(c){const y=c-S.p.openYear+1;return y>=1?'J'+y:'Vorlauf'}
+function idxInner(){
+  const {W,H,pl,pr,pt,pb}=OC, yrs=[+S.p.baseYear].concat(revYears(S).filter(c=>c>S.p.baseYear)), vals=yrs.map(c=>revFactor(S,c)*100);
+  let lo=Math.min(100,...vals),hi=Math.max(100,...vals);const st=hi-lo>40?10:hi-lo>16?5:2;lo=Math.floor((lo-1)/st)*st;hi=Math.ceil((hi+1)/st)*st;
+  const y=v=>pt+(H-pt-pb)*(1-(v-lo)/(hi-lo)), bw=(W-pl-pr)/yrs.length; let g='';
+  for(let v=lo;v<=hi+1e-9;v+=st)g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pl-8}" y="${y(v)+4}" text-anchor="end" font-size="12.5" fill="var(--ink-3)">${v}</text>`;
+  const pts=yrs.map((c,i)=>[pl+i*bw+bw/2,y(vals[i]),c,vals[i]]);
+  pts.forEach(([x,,c],i)=>{const r=i?revRate(S,c):null;
+    g+=`<text x="${x}" y="${H-pb+18}" text-anchor="middle" font-size="13" fill="var(--ink-2)">${c}</text>`;
+    g+=`<text x="${x}" y="${H-pb+34}" text-anchor="middle" font-size="11.5" fill="${r!=null&&r<0?'#a5463b':'var(--terra)'}">${i?(r>=0?'+':'')+NF1.format(r)+' %':'Basis'}</text>`});
+  for(let i=1;i<pts.length;i++)g+=`<line x1="${pts[i-1][0]}" y1="${pts[i-1][1]}" x2="${pts[i][0]}" y2="${pts[i][1]}" stroke="var(--olive)" stroke-width="2"/>`;
+  pts.forEach(([cx,cy,c,v],i)=>{const ph=c===+S.p.baseYear?'Preisbasis':idxPh(c);
+    g+=`<text x="${cx}" y="${cy-12}" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--num)">${NF1.format(v)}</text><circle cx="${cx}" cy="${cy}" r="5.5" fill="${c>=S.p.openYear?'var(--surface)':'var(--line)'}" stroke="var(--olive)" stroke-width="2.5"><title>${c} (${ph}): Index ${NF1.format(v)}${i?' · '+NF1.format(revRate(S,c))+' % ggü. Vorjahr':''}</title></circle>`});
+  return g;
+}
 const ocY=v=>OC.pt+(OC.H-OC.pt-OC.pb)*(1-v/100);
 function occInner(){
   const {W,H,pl,pr,pb}=OC, bw=(W-pl-pr)/12; let g='';
@@ -1339,6 +1368,7 @@ function recalc(){
   const m=$('#modres'); if(m&&MODRES[step]) m.innerHTML=MODRES[step]();
   const vb=$('#vatBox'); if(vb) vb.innerHTML=vatBox();
   const oc=$('#occSvg'); if(oc&&!drag) oc.innerHTML=occInner();
+  const ix=$('#idxSvg'); if(ix){ix.innerHTML=idxInner();document.querySelectorAll('[data-idxv]').forEach(td=>td.textContent=NF1.format(revFactor(S,+td.dataset.idxv)*100))}
   $('#projTitle').textContent=(S.p.name||'P&L Tool')+(S.var==='bestand'?' · Bestand':'');
 }
 function applyInput(el,isChange){
@@ -1377,6 +1407,7 @@ document.addEventListener('click',e=>{
   if(b.id==='btnXlsF'||b.id==='btnXlsV'){const wf=b.id==='btnXlsF';pickSave(xlsxName(wf),XLSX_MIME).then(h=>{if(h!==false)makeXlsx(wf,h)});return}
   if(b.dataset.act==='vatPreset'){const P=VATP[S.p.country];if(P&&P.rooms!=null){S.vat.rooms=P.rooms;S.vat.food=P.food;S.vat.bev=P.bev;S.vat.checked=false}RES=computeAll(S);saveLS();renderStep(true);return}
   if(b.dataset.act==='absPreset'){const P=VATP[S.p.country]||VATP.XX;S.st.vac=P.vac;S.st.hol=P.hol;RES=computeAll(S);saveLS();renderStep(true);return}
+  if(b.dataset.act==='idxReset'){S.idx.revY={};RES=computeAll(S);saveLS();renderStep(true);toast('Alle Jahre verwenden wieder den Standardwert');return}
   if(b.dataset.act==='vatOk'){S.vat.checked=true;S.vat.checkedFor=S.p.country;S.vat.checkedAt=new Date().toLocaleDateString('de-AT');saveLS();renderStep(true);toast('MwSt.-Sätze bestätigt');return}
   if(b.dataset.act==='vatUndo'){S.vat.checked=false;saveLS();renderStep(true);return}
   if(b.dataset.act==='add'){const arr=get(b.dataset.arr);arr.push(TEMPL[b.dataset.arr](b.dataset.dept));RES=computeAll(S);saveLS();renderStep(true);return}
@@ -1458,8 +1489,9 @@ function finIrr(cf){
 }
 /* Jahreswerte eines Varianten-Ergebnisses nach Kalenderjahr, außerhalb der 10 Jahre mit Umsatzindex fortgeschrieben */
 function serieOf(V,Rs,key){
-  const g=1+(+V.idx.rev||0)/100, first=Rs[0].cal, last=Rs[Rs.length-1].cal;
-  return cal=>{if(cal<first)return key(Rs[0])/Math.pow(g,first-cal);if(cal>last)return key(Rs[Rs.length-1])*Math.pow(g,cal-last);return key(Rs[cal-first])};
+  const first=Rs[0].cal, last=Rs[Rs.length-1].cal, gl=1+revRate(V,last)/100;
+  return cal=>{if(cal<first){let v=key(Rs[0]);for(let c=first;c>cal;c--)v/=1+revRate(V,c)/100;return v}
+    if(cal>last)return key(Rs[Rs.length-1])*Math.pow(gl,cal-last);return key(Rs[cal-first])};
 }
 function finCompute(opt){
   const F=S.fin, plan=variantOf('neu'), own=F.struct!=='propco', reno=F.type==='reno';
@@ -2176,6 +2208,9 @@ function renderCompare(){
 }
 
 /* ================= PDF-Export (USALI) ================= */
+function revPathTxt(S){const ys=revYears(S).filter(c=>c>S.p.baseYear),rs=ys.map(c=>revRate(S,c));
+  if(rs.every(r=>Math.abs(r-rs[0])<1e-9))return e1(rs[0]??S.idx.rev)+' % p.a.';
+  return ys.map((c,i)=>`${c} ${e1(rs[i])}`).join(' / ')+' %'}
 async function logoPng(){
   try{
     const paths=document.querySelector('.brand svg').innerHTML;
@@ -2286,7 +2321,7 @@ async function makePdf(handle){
     ['Keys / Flächen',`${keysOf(S)} Keys · BGF ${e0(S.p.gfa)} m² · Spa ${e0(S.p.spaArea)} m²`],
     ['Zeitachse',`Preisbasis ${S.p.baseYear} · Eröffnung ${S.p.openYear} · stabilisiert ${yLabel(S.p.stab)}`],
     ['MwSt.',`${VATP[S.p.country]?.n||''}: Beherbergung ${e1(S.vat.rooms)} % · Speisen ${e1(S.vat.food)} % · Getränke ${e1(S.vat.bev)} % · ${vatIssues(S).length?'PRÜFUNG OFFEN':'geprüft am '+S.vat.checkedAt}`],
-    ['Indexierung',`Umsatz ${e1(S.idx.rev)} % · Kosten ${e1(S.idx.cost)} % · Reallohn +${e1(S.idx.wage)} % p.a.`],
+    ['Indexierung',`Umsatz ${revPathTxt(S)} · Kosten ${e1(S.idx.cost)} % · Reallohn +${e1(S.idx.wage)} % p.a.`],
     ['Betrieb',`${e0(sum(S.cal.map(c=>c.open?+c.days:0)))} Öffnungstage · Ø Belegung stabil ${pc(RES[S.p.stab-1].occ)}`],
     ['Ortstaxe',(+S.r.otax.amt>0)?`${S.r.otax.mode==='pct'?NF1.format(S.r.otax.amt)+' % vom Logispreis':NF2.format(S.r.otax.amt)+' EUR pro Person und Nacht'} · ${S.r.otax.incl?'im Zimmerpreis enthalten (vom Umsatz abgezogen)':'zusätzlich verrechnet (durchlaufend)'} · ${e0(R.otax)} EUR p.a.`:'nicht erfasst'],
     ['Rack Rates netto',`NS ${e0(S.r.rate.L)} / ZS ${e0(S.r.rate.M)} / HS ${e0(S.r.rate.H)} € · ${({RO:'nur Logis',BB:'inkl. Frühstück',HB:'inkl. Halbpension'})[S.r.pkg]}${S.r.pkg!=='RO'?` · Split Frühstück ${e1(S.r.bfSplit)} €/Pers.`:''}${S.r.pkg==='HB'?` · Abendessen ${e1(S.r.hbSplit)} €/Pers.`:''}`],
@@ -2442,7 +2477,8 @@ async function makeXlsx(withF,handle){
    ['oodRev','OOD Revenue','€',R=>R.oodRev],['oodCos','OOD Cost of Sales','€',R=>R.dOod.cos],['oodExp','OOD Other Expenses','€',R=>R.dOod.other],['miscInc','Miscellaneous Income','€',R=>R.misc],
    ...DEPTS.map(([k,l])=>['pay_'+k,'Payroll '+l,'€',R=>R.pay[k].total]),
    ['fte','FTE (Ø Saison)','FTE',R=>R.fte,'eur2'],
-   ['pi','Preisindex Umsatz','Faktor',R=>R.pi,'f4'],['ci','Kostenindex','Faktor',R=>R.ci,'f4'],['ffe','FF&E Reserve','%',R=>(S.proj.rows[R.y-1]?.ffe||0)/100,'pct']
+   ['pi','Preisindex Umsatz','Faktor',R=>R.pi,'f4'],['ci','Kostenindex','Faktor',R=>R.ci,'f4'],['ffe','FF&E Reserve','%',R=>(S.proj.rows[R.y-1]?.ffe||0)/100,'pct'],
+   ['piPct','Preisindex Umsatz ggü. Vorjahr','%',R=>revRate(S,R.cal)/100,'pct']
   ];
   const rT={}; TP.forEach(([k],i)=>rT[k]=5+i);
   TP.forEach(([k,l,u,g,fm,ff],i)=>{const row=wsT.getRow(5+i);row.getCell(1).value=l;row.getCell(2).value=u;
