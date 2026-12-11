@@ -114,6 +114,8 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .flash{animation:flash 1.6s ease-out}
 @keyframes flash{0%,30%{background:var(--hl);box-shadow:0 0 0 3px var(--accent-2)}100%{box-shadow:0 0 0 0 transparent}}
 @media (prefers-reduced-motion:reduce){.flash{animation:none;outline:3px solid var(--accent-2)}}
+.tippop{position:absolute;z-index:60;background:var(--surface,#fff);color:var(--ink,#2e2c2d);border:1px solid var(--line-2,#ccc);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.14);padding:10px 12px;font-size:12.5px;line-height:1.5;white-space:pre-line;font-family:inherit;font-weight:400}
+.idctip{margin-left:6px;vertical-align:middle;font-family:var(--sans,inherit);font-weight:400}
 .tip{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;border:1px solid var(--line-2);font-size:10px;color:var(--ink-3);cursor:help;flex:none}
 
 /* tables */
@@ -1731,6 +1733,10 @@ Object.assign(CALC,{
   finCosts:()=>e0(FIN().costs)+' €',
   finLoss:()=>e0(FIN().loss)+' €',
   finIdc:()=>e0(FIN().idc)+' €',
+  finIdcTip:()=>{const F=FIN(),Fi=S.fin,r=+Fi.rate||0,t=Math.max(0,+Fi.build||0)/12,ek=+Fi.ekPct||0,g0=(F.rows&&F.rows[0]&&F.rows[0].grant0)||0;
+    const txt=!Fi.idc?'Bauzeitzinsen sind ausgeschaltet. Häkchen „Bauzeitzinsen mitfinanzieren“ setzen, damit sie berechnet werden.'
+     :`So rechnet das Tool:\nKredit ${e0(F.L)} € × Zins ${NF1.format(r)} % × Bauzeit ${NF0.format(t*12)} Monate (${NF2.format(t)} Jahre) ÷ 2 = ${e0(F.idc)} €\n\n÷ 2, weil der Kredit nach Baufortschritt ausbezahlt wird und im Schnitt nur halb in Anspruch genommen ist.\n\nKredit = ${NF0.format(100-ek)} % von (Bedarf ${e0(F.total-F.idc-g0)} € + Bauzeitzins ${e0(F.idc)} €). Die Zinsen werden also mitfinanziert.`;
+    return `<span class="tip idctip" tabindex="0" role="button" title="${esc(txt)}" aria-label="${esc(txt)}" data-tiptxt="${esc(txt)}">?</span>`},
   finTotal:()=>e0(FIN().total)+' €',
   finEK:()=>e0(FIN().EK)+' €',
   finL:()=>e0(FIN().L)+' €',
@@ -1761,7 +1767,7 @@ VIEWS.finanz=()=>{const F=S.fin, reno=F.type==='reno';
       <div class="grid">${NUM('fin.build','Bauzeit','Monate')}${reno?NUM('fin.closed','davon Hotel geschlossen','Monate')+NUM('fin.partLoss','Ertragsminderung im Teilbetrieb','%',{tip:'Um wie viel Prozent der Cashflow in den Baumonaten sinkt, in denen das Hotel geöffnet bleibt'})+(F.struct==='propco'?'':NUM('fin.fixClosed','Laufende Fixkosten bei Schließung','€ / Monat',{tip:'Kosten, die auch im geschlossenen Hotel weiterlaufen: Kernteam, Energie, Versicherung'})):''}
         <div style="display:flex;align-items:end;padding-bottom:6px">${CHK('fin.idc','Bauzeitzinsen mitfinanzieren')}</div></div>
       ${reno?`<p class="hint" style="margin-top:10px">${calc('finB0')}</p>`:''}
-      <div class="fsum">${kv([['Kosten',calc('finCosts')],...(reno?[['Ertragsausfall Bauphase',calc('finLoss')]]:[]),['Bauzeitzinsen',calc('finIdc')],['Gesamtbedarf',calc('finTotal')]])}</div>`)
+      <div class="fsum">${kv([['Kosten',calc('finCosts')],...(reno?[['Ertragsausfall Bauphase',calc('finLoss')]]:[]),['Bauzeitzinsen',calc('finIdc')+calc('finIdcTip')],['Gesamtbedarf',calc('finTotal')]])}</div>`)
    +(reno?block('sec-fcmp','Vergleich: Hotel ohne Renovierung','Der Erfolg der Renovierung ist der Unterschied zwischen Planfall und Bestand. Nur dieser Mehrertrag bezahlt die Investition.',
      `<div class="grid">${SEL('fin.cmp','Bestand aus',FCMP,{rr:1})}</div><div style="margin-top:14px">${cmpBody}</div>`):'')
    +block('sec-fkred','Finanzierung','Eigenkapital ist das eigene Geld der Eigentümer, der Rest kommt als Kredit von der Bank.',
@@ -2167,6 +2173,12 @@ function otaxBlock(){const O=S.r.otax;
    <p class="hint" style="margin-top:10px" id="otaxInfo">${otaxInfo()}</p>
    <p class="hint" style="margin-top:4px">${O.incl?'Enthalten: Die Ortstaxe wird vom Zimmerumsatz abgezogen und an die Gemeinde abgeführt.':'Nicht enthalten: Der Gast zahlt sie zusätzlich. Sie ist kein Umsatz und ändert das Ergebnis nicht.'}</p>`;
 }
+document.addEventListener('click',e=>{let pp=document.getElementById('tipPop');const t=e.target.closest('.idctip');
+  if(pp&&(!t||pp.dataset.for===t.dataset.tiptxt)){pp.remove();if(t)return}
+  if(!t)return; if(pp)pp.remove();
+  pp=document.createElement('div');pp.id='tipPop';pp.className='tippop';pp.dataset.for=t.dataset.tiptxt;pp.textContent=t.dataset.tiptxt;document.body.appendChild(pp);
+  const r=t.getBoundingClientRect(),w=Math.min(340,window.innerWidth-32);pp.style.width=w+'px';
+  pp.style.left=Math.max(16,Math.min(window.innerWidth-w-16,r.left+r.width/2-w/2))+'px';pp.style.top=(r.bottom+window.scrollY+8)+'px'});
 document.addEventListener('click',e=>{const b=e.target.closest('button[data-otax]');if(!b)return;otaxApply(true);RES=computeAll(S);saveLS();renderStep(true);toast('Ortstaxe übernommen')});
 
 if(S.r&&S.r.otax&&S.r.otax.amt==null){otaxApply(false);RES=computeAll(S);saveLS()}
