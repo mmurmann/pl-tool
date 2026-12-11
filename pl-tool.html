@@ -487,7 +487,7 @@ function defaults(){
       tax:{on:false,carry:true,manual:false,rate:23,hebe:438,canton:'GR',irap:3.9,baseTax:0},
       subs:[],
       build:9,closed:4,partLoss:30,fixClosed:35000,idc:true,
-      ekPct:35,rate:4.5,term:20,mode:'free',freeYears:2,after:'ann',sweep:0,existDebt:0,dscrMin:1.25,horizon:20,
+      ekPct:35,rate:4.5,term:20,mode:'free',freeYears:2,after:'ann',sweep:0,existDebt:0,dscrMin:1.25,horizon:20,rv:{on:false,multP:10,multB:8},
       cmp:'A',ist:{year:2026,rev:7000000,ebitda:900000,res:3,rent:0,growth:2},altSrc:null,altName:null,altAt:null},
     proj:{rows:[{occ:-10,adr:-8,ext:-25,ffe:1},{occ:-5,adr:-4,ext:-10,ffe:2},{occ:0,adr:0,ext:0,ffe:3}]
           .concat(Array.from({length:7},()=>({occ:0,adr:0,ext:0,ffe:4})))}
@@ -748,6 +748,7 @@ function migrate(o){const vIn=o.v;const hadBev=!!(o.vat&&o.vat.bev!=null);const 
     });
   }
   if(o.idx&&(!o.idx.revY||typeof o.idx.revY!=='object'))o.idx.revY={};
+  if(o.fin&&(!o.fin.rv||typeof o.fin.rv!=='object'))o.fin.rv={on:false,multP:10,multB:8};
   if(o.alt&&typeof o.alt==='object'){try{const a=migrate(Object.assign({},JSON.parse(JSON.stringify(o.alt)),{v:vIn,alt:null,fin:o.fin,var:'neu'}));o.alt=pickOp(a)}catch(e){o.alt=null}}
   if(!o.alt||o.var!=='bestand')o.var='neu';
   if(!(vIn>=9)&&o.fin){const P=VATP[o.p.country]||VATP.XX;o.fin.tax.rate=P.cit;(o.fin.costs||[]).forEach(c=>{if(c.afa==null)c.afa=afaGuess(c.name)})}
@@ -1609,6 +1610,11 @@ function finCompute(opt){
   const minD=dscrs.length?Math.min(...dscrs):null;
   const firstLow=loanRows.find(x=>x.dscr!=null&&x.dscr<dmin);
   const irr=EK>0?finIrr(cfs):null;
+  // Restwert am Ende des Betrachtungszeitraums (optional): Wert mit Umbau − Wert ohne Umbau − Restschuld
+  let rv=null; const RVs=F.rv||{};
+  if(RVs.on&&rows[H]){const cal=cal0+H, cp=planCF(cal), cb=reno?bestCF(cal):0, mP=+RVs.multP||0, mB=+RVs.multB||0;
+    rv={cal,cp,cb,mP,mB,pv:cp*mP,bv:reno?cb*mB:0,debt:rows[H].bal||0};rv.net=rv.pv-rv.bv-rv.debt;
+    const c2=cfs.slice();c2[c2.length-1]+=rv.net;rv.irr=EK>0?finIrr(c2):null}
   const avgYield=EK>0?sum(rows.slice(1).map(x=>x.surplus))/H/EK:null;
   // Vorteil je Förderung
   const subRes=[];
@@ -1619,7 +1625,7 @@ function finCompute(opt){
   zins.forEach((u,k)=>subRes.push({i:u.i,name:u.name,kind:'zins',nominal:null,value:zinsBen[k],note:'Zinsersparnis auf den Bankkredit'}));
   subRes.sort((a,b)=>a.i-b.i);
   if(taxOn&&credits.some(x=>x.lost>1)&&!(+T.baseTax>0))warn.push(['Steuerabsetzbeträge verfallen, weil nur der Mehrgewinn betrachtet wird. Tragen Sie unter Ertragsteuern die bisherige Steuerlast des Betriebs ein, damit sie gegen die laufende Steuer verrechnet werden.','finanz|sec-ftax']);
-  const R={taxOn,taxSum,creditSum,extraSum,own,reno,H,cal0,costs,loss,b0,idc,total,EK,L,Lb,Lsub,g0,rows,minD,firstLow,dmin,payback,paidOff,irr,avgYield,warn,bestName,bestOk,free,lin,term,subRes,
+  const R={rv,taxOn,taxSum,creditSum,extraSum,own,reno,H,cal0,costs,loss,b0,idc,total,EK,L,Lb,Lsub,g0,rows,minD,firstLow,dmin,payback,paidOff,irr,avgYield,warn,bestName,bestOk,free,lin,term,subRes,
     bal10:(rows[Math.min(10,H)]||{}).bal,planName:'Planfall'};
   if(!opt&&SUBS.length){R.noSub=finCompute({noSubs:true});
     // Steuerwirkung je Förderung: Vergleich mit einer Rechnung ohne diese Förderung
@@ -1633,17 +1639,26 @@ function finCompute(opt){
 function FIN(){if(!ui.finC)ui.finC=finCompute();return ui.finC}
 
 /* ---------- Ampeln ---------- */
+function rvBlock(){const F=S.fin,R=F.rv||{},reno=F.type==='reno',own=F.struct!=='propco',basis=own?'EBITDA nach FF&E-Reserve':'Pacht';
+  return `<h3 class="fsub">Restwert am Ende des Betrachtungszeitraums</h3>
+  <div style="margin-bottom:8px">${CHK('fin.rv.on','Restwert ansetzen',{rr:1})}</div>
+  ${R.on?`<div class="grid">${NUM('fin.rv.multP','Multiplikator Planfall','× '+(own?'EBITDA':'Pacht'),{tip:'Verkaufswert = '+basis+' im letzten Jahr × Multiplikator. Üblich je nach Lage und Zustand etwa 8 bis 14.'})}
+   ${reno?NUM('fin.rv.multB','Multiplikator Bestand','× '+(own?'EBITDA':'Pacht'),{tip:'Wert des Hauses ohne Umbau. Meist niedriger als im Planfall, weil das Haus älter und weniger marktfähig ist.'}):''}</div>
+   <p class="hint" style="margin-top:8px">${calc('finRv')}</p>`
+  :`<p class="hint" style="margin-top:0">Ohne Restwert endet die Rechnung nach dem Betrachtungszeitraum, als wäre das Haus dann nichts mehr wert. Das ist sehr vorsichtig. Mit Restwert fließt am Ende ${reno?'der Wertzuwachs durch den Umbau':'der Wert des Hauses'} abzüglich Restschuld in die Verzinsung ein.</p>`}`}
 function finLights(F){
   const d=F.minD, dCls=d==null?'mute':d>=F.dmin?'good':d>=1?'warn':'bad';
   const dTxt=d==null?'kein Kredit':d>=F.dmin?'Bank ist gedeckt':d>=1?'knapp – unter Bankvorgabe':'Rate nicht gedeckt';
   const p=F.payback, pCls=p==null?'bad':p<=10?'good':p<=20?'warn':'bad';
   const pTxt=p==null?`nicht innerhalb von ${F.H} Jahren`:p<=10?'schnell':p<=20?'mittelfristig':'lang';
   if(!F.bestOk)return [['Reicht das Geld für die Bank?',d==null?'–':NF2.format(d)+'×',dCls,dTxt,'Deckung der Bankrate aus dem Cashflow des Planfalls.'],['Wann ist das Eigenkapital zurück?','–','mute','Bestand fehlt','Ohne Bestand lässt sich der Mehrertrag nicht berechnen.'],['Verzinsung des Eigenkapitals','–','mute','Bestand fehlt','Bitte zuerst den Bestand festlegen.']];
-  const i=F.irr, iCls=i==null?'mute':i>=.08?'good':i>=.04?'warn':'bad';
+  const RV=F.rv, i=RV?RV.irr:F.irr, iCls=i==null?'mute':i>=.08?'good':i>=.04?'warn':'bad';
+  const iHelp=RV?`Jährliche Rendite (IRR) über ${F.H} Jahre${F.taxOn?' nach Ertragsteuern':''}, inkl. Restwert ${e0(RV.net/1000)} T€ im Jahr ${RV.cal}. Ohne Restwert: ${F.irr==null?'nicht ermittelbar':pc(F.irr)}.`
+    :`Jährliche Rendite (IRR) über ${F.H} Jahre, ${F.taxOn?'nach Ertragsteuern, ':''}ohne Verkaufs- oder Restwert, also vorsichtig gerechnet.`;
   return [
     ['Reicht das Geld für die Bank?',d==null?'–':NF2.format(d)+'×',dCls,dTxt,`Kleinste Deckung der Bankrate im Kreditzeitraum (Cashflow ÷ Bankrate). Vorgabe ${NF2.format(F.dmin)}×.${F.firstLow?` Erstmals unterschritten ${F.firstLow.cal}.`:''}`],
     ['Wann ist das Eigenkapital zurück?',p==null?'> '+F.H+' J.':NF1.format(p)+' Jahre',pCls,pTxt,`Aus dem Mehrertrag nach Bankrate fließen ${e0(F.EK/1000)} T€ Eigenkapital zurück.`],
-    ['Verzinsung des Eigenkapitals',i==null?'–':pc(i),iCls,i==null?'nicht ermittelbar':i>=.08?'attraktiv':i>=.04?'mäßig':'gering',`Jährliche Rendite (IRR) über ${F.H} Jahre, ${F.taxOn?'nach Ertragsteuern, ':''}ohne Verkaufs- oder Restwert, also vorsichtig gerechnet.`]
+    [RV?'Verzinsung des Eigenkapitals inkl. Restwert':'Verzinsung des Eigenkapitals',i==null?'–':pc(i),iCls,i==null?'nicht ermittelbar':i>=.08?'attraktiv':i>=.04?'mäßig':'gering',iHelp]
   ];
 }
 function finLightsHtml(F){
@@ -1654,7 +1669,7 @@ function finKv(F){
   return kv([['Gesamtinvestition',e0(F.total/1000)+' T€'],['davon Eigenkapital',e0(F.EK/1000)+' T€'],['davon Kredit',e0(F.L/1000)+' T€'],
     ...(F.reno?[['Ertragsausfall Bauphase',e0(F.loss/1000)+' T€']]:[]),['Bauzeitzinsen',e0(F.idc/1000)+' T€'],
     ['Kredit getilgt',F.paidOff?`${F.cal0+F.paidOff} (J${F.paidOff})`:`Rest ${e0((F.rows[F.H].bal||0)/1000)} T€`],['Restschuld nach 10 Jahren',e0((F.bal10||0)/1000)+' T€'],
-    ['Ø Überschuss / Eigenkapital',F.avgYield==null?'–':pc(F.avgYield)],...(F.taxOn?[['Ertragsteuern gesamt',e0(F.taxSum/1000)+' T€']]:[]),...(F.subRes.length?[['Förderungen, tatsächlicher Vorteil',e0(sum(F.subRes.map(x=>x.value))/1000)+' T€']]:[])]);
+    ['Ø Überschuss / Eigenkapital',F.avgYield==null?'–':pc(F.avgYield)],...(F.rv?[['Restwert netto '+F.rv.cal,e0(F.rv.net/1000)+' T€']]:[]),...(F.taxOn?[['Ertragsteuern gesamt',e0(F.taxSum/1000)+' T€']]:[]),...(F.subRes.length?[['Förderungen, tatsächlicher Vorteil',e0(sum(F.subRes.map(x=>x.value))/1000)+' T€']]:[])]);
 }
 
 /* ---------- Diagramme ---------- */
@@ -1733,6 +1748,8 @@ Object.assign(CALC,{
   finCosts:()=>e0(FIN().costs)+' €',
   finLoss:()=>e0(FIN().loss)+' €',
   finIdc:()=>e0(FIN().idc)+' €',
+  finRv:()=>{const F=FIN(),R=F.rv;if(!R)return '';const own=F.own,b=own?'EBITDA':'Pacht';
+    return `Restwert ${R.cal}: Planfall ${b} ${e0(R.cp)} € × ${NF1.format(R.mP)} = <b>${e0(R.pv)} €</b>${F.reno?` − Bestand ${b} ${e0(R.cb)} € × ${NF1.format(R.mB)} = <b>${e0(R.bv)} €</b>`:''} − Restschuld <b>${e0(R.debt)} €</b> = <b>${e0(R.net)} €</b>. Verzinsung des Eigenkapitals damit <b>${R.irr==null?'nicht ermittelbar':pc(R.irr)}</b> (ohne Restwert ${F.irr==null?'nicht ermittelbar':pc(F.irr)}). Steuern auf einen Veräußerungsgewinn sind nicht berücksichtigt.`},
   finIdcTip:()=>{const F=FIN(),Fi=S.fin,r=+Fi.rate||0,t=Math.max(0,+Fi.build||0)/12,ek=+Fi.ekPct||0,g0=(F.rows&&F.rows[0]&&F.rows[0].grant0)||0;
     const txt=!Fi.idc?'Bauzeitzinsen sind ausgeschaltet. Häkchen „Bauzeitzinsen mitfinanzieren“ setzen, damit sie berechnet werden.'
      :`So rechnet das Tool:\nKredit ${e0(F.L)} € × Zins ${NF1.format(r)} % × Bauzeit ${NF0.format(t*12)} Monate (${NF2.format(t)} Jahre) ÷ 2 = ${e0(F.idc)} €\n\n÷ 2, weil der Kredit nach Baufortschritt ausbezahlt wird und im Schnitt nur halb in Anspruch genommen ist.\n\nKredit = ${NF0.format(100-ek)} % von (Bedarf ${e0(F.total-F.idc-g0)} € + Bauzeitzins ${e0(F.idc)} €). Die Zinsen werden also mitfinanziert.`;
@@ -1779,7 +1796,7 @@ VIEWS.finanz=()=>{const F=S.fin, reno=F.type==='reno';
       <h3 class="fsub">Weitere Annahmen</h3>
       <div class="grid">${NUM('fin.sweep','Sondertilgung aus Überschüssen','% des Überschusses',{tip:'Dieser Anteil des jährlichen Überschusses geht zusätzlich an die Bank. Der Kredit ist dann früher getilgt.'})}
         ${NUM('fin.existDebt','Bestehender Schuldendienst','€ p.a.',{tip:'Raten aus bereits laufenden Krediten. Senkt die Deckung, nicht den Mehrertrag.'})}
-        ${NUM('fin.dscrMin','Deckungsvorgabe der Bank','× Bankrate',{tip:'Üblich sind 1,2 bis 1,3: Der Cashflow soll die Rate um 20 bis 30 % übersteigen.'})}${NUM('fin.horizon','Betrachtungszeitraum','Jahre')}</div>`)
+        ${NUM('fin.dscrMin','Deckungsvorgabe der Bank','× Bankrate',{tip:'Üblich sind 1,2 bis 1,3: Der Cashflow soll die Rate um 20 bis 30 % übersteigen.'})}${NUM('fin.horizon','Betrachtungszeitraum','Jahre')}</div>${rvBlock()}`)
    +block('sec-ftax','Ertragsteuern','Steuer auf den zusätzlichen Gewinn: Mehrertrag minus Zinsen minus Abschreibung, multipliziert mit dem Steuersatz. Der Steuersatz richtet sich automatisch nach dem Land aus Schritt 1 und gilt je Kalenderjahr.',
      `<div style="margin-bottom:12px">${CHK('fin.tax.on','Ertragsteuern berücksichtigen',{rr:1})}</div>
       ${F.tax.on?`<div class="grid">${taxRegionInputs()}<div style="display:flex;align-items:end;padding-bottom:6px">${CHK('fin.tax.carry','Verluste in Folgejahre vortragen')}</div>${NUM('fin.tax.baseTax','Bisherige Steuerlast des Betriebs','€ p.a.',{tip:'Ertragsteuer, die der Betrieb heute ohne das Vorhaben zahlt. Damit können Verluste des Vorhabens, Mehrabschreibungen und Steuerabsetzbeträge auch gegen die laufende Steuer verrechnet werden. 0 = nur der Mehrgewinn wird betrachtet.'})}
@@ -2362,6 +2379,7 @@ async function makePdf(handle){
    const left=[...L.map(([t,v,c,st])=>[t,`${v} · ${st}`]),
      ['Gesamtinvestition',`${e0(F.total)} € (Kosten ${e0(F.costs)}${F.reno?` · Ertragsausfall ${e0(F.loss)}`:''} · Bauzeitzinsen ${e0(F.idc)})`],
      ['Eigenkapital / Kredit',`${e0(F.EK)} € (${e1(fs.ekPct)} %) / ${e0(F.L)} €`],
+     ...(F.rv?[['Restwert '+F.rv.cal,`Planfall ${e0(F.rv.pv)} € (x${NF1.format(F.rv.mP)})${F.reno?` - Bestand ${e0(F.rv.bv)} € (x${NF1.format(F.rv.mB)})`:''} - Restschuld ${e0(F.rv.debt)} € = ${e0(F.rv.net)} € · IRR inkl. Restwert ${F.rv.irr==null?'-':pc(F.rv.irr)}, ohne ${F.irr==null?'-':pc(F.irr)}`]]:[]),
      ['Kredit',`${e1(fs.rate)} % Zins · ${fs.term} Jahre · ${modeTxt}${+fs.sweep?` · Sondertilgung ${e0(fs.sweep)} % des Überschusses`:''}`],
      ...F.subRes.map(x=>['Förderung: '+x.name,`Nennwert ${x.nominal==null?'-':e0(x.nominal)+' EUR'} · tatsächlicher Vorteil ${e0(x.value)} EUR · ${x.note}`]),...(F.noSub?[['Ohne Förderungen',`Eigenkapital zurück ${F.noSub.payback==null?'-':NF1.format(F.noSub.payback)+' J.'} · Verzinsung ${F.noSub.irr==null?'-':pc(F.noSub.irr)} · Deckung min. ${F.noSub.minD==null?'-':NF2.format(F.noSub.minD)+'x'}`]]:[]),...(F.taxOn?[['Ertragsteuern',`gesamt ${e0(F.taxSum)} EUR · ${[...new Set(F.rows.slice(1).map(r=>NF1.format(r.taxRate)+' %'))].join(' / ')} (${F.rows[1].taxTxt})`]]:[]),['Kredit getilgt',F.paidOff?`${F.cal0+F.paidOff}`:`Restschuld nach ${F.H} Jahren ${e0(F.rows[F.H].bal)} €`]];
    doc.autoTable({startY:38,margin:{left:M,right:M},tableWidth:TW,theme:'plain',styles:{...baseStyles,halign:'left',fontSize:7.2},
